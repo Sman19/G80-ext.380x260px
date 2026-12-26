@@ -1,0 +1,58 @@
+name: Update G80 exterior image index
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - images.json
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: g80-image-index-main
+  cancel-in-progress: false
+
+jobs:
+  index:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out current main branch
+        uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Build and publish image index
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for attempt in 1 2 3; do
+            git fetch origin main
+            git reset --hard origin/main
+            python3 - <<'PY'
+          import json
+          import subprocess
+          from pathlib import Path
+
+          revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+          names = subprocess.check_output(["git", "ls-tree", "-z", "--name-only", "HEAD"]).decode("utf-8").split("\0")
+          extensions = {".webp", ".jpg", ".jpeg", ".png", ".avif"}
+          images = sorted(name for name in names if Path(name).suffix.lower() in extensions)
+          Path("images.json").write_text(
+              json.dumps({"revision": revision, "images": images}, ensure_ascii=False, indent=2) + "\n",
+              encoding="utf-8"
+          )
+          PY
+            git add images.json
+            if git diff --cached --quiet; then
+              echo "Image index is current."
+              exit 0
+            fi
+            git commit -m "Update G80 exterior image index"
+            if git push origin HEAD:main; then exit 0; fi
+            echo "Main branch changed or push was rejected; retrying."
+          done
+          echo "Could not publish the index. Check repository Actions permissions."
+          exit 1
